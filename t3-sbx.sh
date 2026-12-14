@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # t3-sbx.sh — create a Docker Sandbox for the current folder, ready for T3 Code over SSH.
 #
-# Usage (run from your project folder) — pick ONE:
-#   bash t3-sbx.sh              # sandbox name derived from the folder name
-#   bash t3-sbx.sh my-sandbox   # custom sandbox name
-#
-# Or straight from GitHub, without downloading:
-#   curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash -s -- my-sandbox
+# Usage (run from your project folder):
+#   curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash                    # name from folder
+#   curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash -s -- my-sandbox  # custom name
 #
 # Optional env vars:
 #   AGENT=claude   agent template to base the sandbox on (default: claude)
@@ -53,7 +49,22 @@ echo "sbx: $(sbx version 2>/dev/null | head -n1 || echo 'unknown version') (need
 echo "Project folder: $PROJECT_DIR"
 echo "Sandbox name:   $NAME  (SSH host: $HOST)"
 
-# --- 2. Create the sandbox ---------------------------------------------------
+# --- 2. Network policy: allow-all --------------------------------------------
+# The sandbox itself (a VM that only sees the project folder) is what protects
+# the host; the network policy only gates outbound traffic. allow-all means
+# agents never stall on firewall approval prompts.
+# sbx refuses to start anything until the global policy is initialized, so do
+# that first if needed. An existing non-allow-all global policy is left alone;
+# step 3b opens up just this sandbox instead.
+say "Checking the global network policy"
+POLICY_LS="$(sbx policy ls 2>&1 || true)"
+if grep -q 'not been initialized' <<<"$POLICY_LS"; then
+  sbx policy init allow-all || die "Couldn't initialize the global policy to allow-all."
+else
+  echo "Already initialized."
+fi
+
+# --- 3. Create the sandbox ---------------------------------------------------
 if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$NAME"; then
   warn "A sandbox named '$NAME' already exists — reusing it."
 else
@@ -88,14 +99,28 @@ else
   echo "Created with kit: $CREATED"
 fi
 
-# --- 3. Keep it running -----------------------------------------------------
+# --- 3b. Make sure this sandbox gets allow-all -------------------------------
+# Probe a made-up host: only a "**" allow rule lets it through. If the global
+# policy isn't allow-all (e.g. balanced), add a "**" rule scoped to this sandbox.
+PROBE="allow-all-probe.invalid"
+probe_allowed() { sbx policy check network --sandbox "$NAME" "$PROBE" 2>/dev/null | grep -q '^Allowed:'; }
+say "Making sure '$NAME' has allow-all network access"
+if probe_allowed; then
+  echo "Already allow-all."
+else
+  sbx policy allow network --sandbox "$NAME" "**" \
+    || die "Couldn't add an allow-all rule for '$NAME'."
+  probe_allowed || warn "Still not allow-all — a deny rule is overriding it. See: sbx policy ls $NAME --wide"
+fi
+
+# --- 4. Keep it running -----------------------------------------------------
 # A sandbox started by 'sbx create' or an attached 'sbx run' auto-stops ~30s
 # after its last session disconnects, so any SSH hiccup makes T3 Code sit on
 # "reconnecting". Starting it detached tells sbx not to auto-stop it.
 say "Starting sandbox '$NAME' detached (so it doesn't auto-stop)"
 sbx run -d --name "$NAME" >/dev/null || die "Couldn't start '$NAME' detached. Check 'sbx ls'."
 
-# --- 4. SSH ------------------------------------------------------------------
+# --- 5. SSH ------------------------------------------------------------------
 say "Setting up SSH (safe to repeat)"
 sbx setup ssh
 
@@ -104,7 +129,7 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-
 ssh "${SSH_OPTS[@]}" "$HOST" 'echo "connected as $(whoami)"' \
   || die "Can't SSH into $HOST. Try 'ssh $HOST' manually to see the error."
 
-# --- 5. Make sure T3 can start inside ---------------------------------------
+# --- 6. Make sure T3 can start inside ---------------------------------------
 say "Checking that T3 Code's server can run inside the sandbox"
 if ssh "${SSH_OPTS[@]}" "$HOST" 'command -v t3 >/dev/null 2>&1'; then
   echo "t3 is pre-installed — first connection will be fast."
@@ -120,7 +145,7 @@ fi
 DISK="$(ssh "${SSH_OPTS[@]}" "$HOST" "df -h / | awk 'NR==2 {print \$4}'" 2>/dev/null || echo '?')"
 echo "Free disk in sandbox: $DISK"
 
-# --- 6. Where is the project inside? ----------------------------------------
+# --- 7. Where is the project inside? ----------------------------------------
 # sbx mounts the project at the same absolute path it has on the host.
 # (~/workspace exists too but is an empty folder — don't use it.)
 # Require a non-empty directory so we never point T3 at an empty folder.

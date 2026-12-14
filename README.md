@@ -5,6 +5,7 @@ One command to run [T3 Code](https://github.com/pingdotgg/t3code) agents inside 
 T3 Code has no built-in Docker Sandboxes support yet, but it can connect to a sandbox over SSH. This script does the setup for you:
 
 - creates a sandbox for the current folder, with the T3 Code kit included (asks first; reuses an existing sandbox with the same name)
+- gives it allow-all network access, so agents never wait on firewall approvals (the sandbox itself is what protects your machine)
 - starts it detached, so it doesn't auto-stop when T3's SSH connection drops
 - turns on SSH access to it
 - checks that the T3 server can start inside, and installs build tools if it can't
@@ -23,16 +24,16 @@ T3 Code has no built-in Docker Sandboxes support yet, but it can connect to a sa
 From your project folder:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Abdelrahman-Qazzaz/t3-sbx/main/t3-sbx.sh | bash
+curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash
 ```
 
 To give the sandbox a custom name:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Abdelrahman-Qazzaz/t3-sbx/main/t3-sbx.sh | bash -s -- my-sandbox
+curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash -s -- my-sandbox
 ```
 
-Or download `t3-sbx.sh` and run `bash t3-sbx.sh [name]`.
+Always run it with `curl` like this, so you get the latest version. A copy saved in a project folder can drift out of date.
 
 Optional environment variables:
 
@@ -58,6 +59,7 @@ Also remove the environment in T3 Code; it doesn't delete the sandbox for you.
 
 ## Troubleshooting
 
+- **"mount policy denied … no applicable policies"** or **"global network policy has not been initialized"**: sbx's policies were reset. Rerun the script, or run `sbx policy init allow-all`.
 - **T3 Code keeps saying "reconnecting"**: the sandbox probably stopped (check `sbx ls`). Sandboxes started by `sbx create` or an attached `sbx run` auto-stop ~30s after their last session disconnects. Restart it detached with `sbx run -d --name <name>`, or just rerun the script. You also need this after a reboot or `sbx stop`.
 - **"Remote T3 server did not become ready"**: usually missing build tools or a full disk. Rerun the script; it checks both.
 - **SSH test fails**: run `ssh <name>.sbx` yourself to see the error, and make sure `sbx setup ssh` succeeded.
