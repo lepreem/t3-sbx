@@ -33,6 +33,8 @@ To give the sandbox a custom name:
 curl -fsSL https://raw.githubusercontent.com/lepreem/t3-sbx/main/t3-sbx.sh | bash -s -- my-sandbox
 ```
 
+The script lowercases folder names and custom names for new sandboxes and SSH hosts. For example, `MyApp` becomes `myapp` at `myapp.sbx`. It preserves the project path and reuses existing sandboxes even if their names differ in capitalization.
+
 Always run it with `curl` like this, so you get the latest version. A copy saved in a project folder can drift out of date.
 
 Optional environment variables:

@@ -14,13 +14,13 @@ set -euo pipefail
 AGENT="${AGENT:-claude}"
 PROJECT_DIR="$(pwd)"
 
-# Sandbox name: argument, or the folder name made SSH/hostname-safe.
-if [[ $# -ge 1 ]]; then
-  NAME="$1"
-else
-  NAME="$(basename "$PROJECT_DIR" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//')"
+# Lowercase both custom and folder-derived names, preserving the actual mount path.
+NAME="${1:-}"
+if [[ -z "$NAME" ]]; then
+  NAME="$(basename "$PROJECT_DIR" | LC_ALL=C sed -E 's/[^a-zA-Z0-9-]+/-/g; s/^-+//; s/-+$//')"
   NAME="${NAME:-t3sbx}"
 fi
+NAME="$(printf '%s' "$NAME" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 HOST="${NAME}.sbx"
 
 # The kit has been published under several names; try them in order.
@@ -65,7 +65,21 @@ else
 fi
 
 # --- 3. Create the sandbox ---------------------------------------------------
-if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$NAME"; then
+sandbox_exists() {
+  local names match
+  names="$(sbx ls --quiet)" || die "Couldn't list sandboxes. Check 'sbx ls' and the error above."
+  if grep -Fxq -- "$NAME" <<<"$names"; then
+    return 0
+  fi
+
+  # Older versions passed custom names through unchanged. Use the stored spelling
+  # for sbx commands when there's a single match, keeping the SSH host lowercase.
+  match="$(LC_ALL=C grep -Fxi -- "$NAME" <<<"$names")" || return 1
+  [[ "$match" != *$'\n'* ]] || die "Multiple sandboxes match '$NAME' ignoring case. Check 'sbx ls'."
+  NAME="$match"
+}
+
+if sandbox_exists; then
   warn "A sandbox named '$NAME' already exists — reusing it."
 else
   # Confirm first, so running this from the wrong folder doesn't silently make a new sandbox.
@@ -92,7 +106,7 @@ else
     # Read from the terminal directly so this also works when piped via curl | bash.
     read -r -p "Press Enter to continue..." _ </dev/tty
     sbx run --name "$NAME" --kit "${KITS[0]}" "$AGENT" "$PROJECT_DIR" </dev/tty || true
-    sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$NAME" \
+    sandbox_exists \
       || die "Sandbox '$NAME' still doesn't exist. Check 'sbx ls' and the errors above."
     CREATED="${KITS[0]}"
   fi
