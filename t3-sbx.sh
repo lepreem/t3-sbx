@@ -49,6 +49,27 @@ echo "sbx: $(sbx version 2>/dev/null | head -n1 || echo 'unknown version') (need
 echo "Project folder: $PROJECT_DIR"
 echo "Sandbox name:   $NAME  (SSH host: $HOST)"
 
+# --- 1b. Docker sign-in ------------------------------------------------------
+# The sign-in expires every so often, and then every sbx command fails with
+# "not signed in to Docker". Sign in here instead of failing further down.
+say "Checking Docker sign-in"
+if LS_OUT="$(sbx ls --quiet 2>&1)"; then
+  echo "Signed in."
+elif grep -qiE 'not signed in|sbx login' <<<"$LS_OUT"; then
+  warn "Not signed in to Docker. Running 'sbx login' — finish signing in in your browser."
+  # Use the terminal for input, so this also works when piped via curl | bash.
+  if { exec 3</dev/tty; } 2>/dev/null; then
+    sbx login <&3 || die "sbx login failed. Run 'sbx login' yourself, then rerun this script."
+    exec 3<&-
+  else
+    sbx login </dev/null || die "sbx login failed. Run 'sbx login' yourself, then rerun this script."
+  fi
+  sbx ls --quiet >/dev/null || die "Still can't list sandboxes after signing in. Check 'sbx ls'."
+else
+  die "Couldn't list sandboxes:
+$LS_OUT"
+fi
+
 # --- 2. Network policy: allow-all --------------------------------------------
 # The sandbox itself (a VM that only sees the project folder) is what protects
 # the host; the network policy only gates outbound traffic. allow-all means

@@ -4,6 +4,7 @@ One command to run [T3 Code](https://github.com/pingdotgg/t3code) agents inside 
 
 T3 Code has no built-in Docker Sandboxes support yet, but it can connect to a sandbox over SSH. This script does the setup for you:
 
+- signs you in to Docker if your sign-in expired
 - creates a sandbox for the current folder, with the T3 Code kit included (asks first; reuses an existing sandbox with the same name)
 - gives it allow-all network access, so agents never wait on firewall approvals (the sandbox itself is what protects your machine)
 - starts it detached, so it doesn't auto-stop when T3's SSH connection drops
@@ -13,7 +14,7 @@ T3 Code has no built-in Docker Sandboxes support yet, but it can connect to a sa
 
 ## Requirements
 
-- Docker Sandboxes CLI **0.37.0+**, logged in (`sbx login`)
+- Docker Sandboxes CLI **0.37.0+** (the script runs `sbx login` for you if you're signed out)
   - macOS: `brew install docker/tap/sbx`
   - Windows: `winget install Docker.sbx` (run the script from Git Bash or WSL)
 - `ssh` and `bash`
