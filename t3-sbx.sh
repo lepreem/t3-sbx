@@ -8,7 +8,11 @@
 # Optional env vars:
 #   AGENT=claude   agent template to base the sandbox on (default: claude)
 #   KIT=...        force a specific T3 kit instead of trying the known names
+#   HEAVY=1        set up the shared queue for heavy commands without asking (0 = skip it)
 
+# The braces make bash read the whole script before running it. Otherwise, when
+# piped via curl | bash, the first ssh call swallows the rest of the script.
+{
 set -euo pipefail
 
 AGENT="${AGENT:-claude}"
@@ -180,6 +184,82 @@ fi
 DISK="$(ssh "${SSH_OPTS[@]}" "$HOST" "df -h / | awk 'NR==2 {print \$4}'" 2>/dev/null || echo '?')"
 echo "Free disk in sandbox: $DISK"
 
+# --- 6b. Optional: shared queue for heavy commands ---------------------------
+# Agents working in parallel can run the sandbox out of memory by building at the
+# same time. This adds a 'heavy' command that runs one thing at a time, and tells
+# Claude and Codex to use it in their global instructions.
+heavy_installed() {
+  ssh "${SSH_OPTS[@]}" "$HOST" '[ -x /usr/local/bin/heavy ] \
+    && grep -qs "^## Shared sandbox" ~/.claude/CLAUDE.md \
+    && grep -qs "^## Shared sandbox" ~/.codex/AGENTS.md'
+}
+
+install_heavy() {
+  ssh "${SSH_OPTS[@]}" "$HOST" 'bash -s' <<'REMOTE'
+set -euo pipefail
+command -v flock >/dev/null || { echo "flock not found in the sandbox." >&2; exit 1; }
+
+sudo -n tee /usr/local/bin/heavy >/dev/null <<'HEAVY'
+#!/usr/bin/env bash
+# Runs one heavy command at a time, shared by every agent in this sandbox.
+[ $# -gt 0 ] || { echo "usage: heavy <command>" >&2; exit 2; }
+[ -z "$HEAVY_HELD" ] || exec "$@"
+export HEAVY_HELD=1
+flock -o -w "${HEAVY_WAIT:-60}" -E 75 /tmp/heavy.lock "$@"
+code=$?
+[ $code -ne 75 ] || echo "heavy: another agent is using the slot. Do other work, then retry." >&2
+exit $code
+HEAVY
+sudo -n chmod 755 /usr/local/bin/heavy </dev/null
+
+RAM="$(awk '/^MemTotal:/ {printf "%.0f", $2 / 1048576}' /proc/meminfo)"
+for f in ~/.claude/CLAUDE.md ~/.codex/AGENTS.md; do
+  if grep -qs '^## Shared sandbox' "$f"; then continue; fi
+  mkdir -p "$(dirname "$f")"
+  # Keep what's already there, separated by a blank line.
+  if [ -s "$f" ]; then
+    [ -z "$(tail -c 1 "$f")" ] || echo >>"$f"
+    echo >>"$f"
+  fi
+  cat >>"$f" <<RULES
+## Shared sandbox
+Several agents share this machine ($RAM GB RAM).
+- Run full builds, full test suites and installs as \`heavy <command>\`, e.g. \`heavy bun run build\`.
+- Everything else runs normally: single test files, lint, git, edits.
+- Never use heavy for dev servers or watchers.
+- Exit code 75 means busy: do other work, then retry. Never skip the check or bypass heavy.
+- Stop any server or watcher you started before you finish.
+RULES
+done
+REMOTE
+}
+
+say "Shared queue for heavy commands (optional)"
+if heavy_installed; then
+  echo "Already set up."
+else
+  REPLY="${HEAVY:-}"
+  if [[ -z "$REPLY" ]]; then
+    echo "If you run several agents at once, they can build at the same time and run out of memory."
+    echo "This adds a 'heavy' command that runs one build, test suite or install at a time, and"
+    echo "tells Claude and Codex to use it (in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md in the sandbox)."
+    # Read from the terminal directly so this also works when piped via curl | bash.
+    if { exec 3</dev/tty; } 2>/dev/null; then
+      read -r -u 3 -p "Set it up? [y/N] " REPLY || REPLY=""
+      exec 3<&-
+    else
+      warn "No terminal to ask on. Set HEAVY=1 to set it up without asking."
+    fi
+  fi
+  if [[ ! "$REPLY" =~ ^([Yy]([Ee][Ss])?|1)$ ]]; then
+    echo "Skipped. Rerun this script to add it later."
+  elif install_heavy; then
+    echo "Done. New agent threads will use it; restart any that are already open."
+  else
+    warn "Couldn't set up the shared queue. The sandbox still works without it."
+  fi
+fi
+
 # --- 7. Where is the project inside? ----------------------------------------
 # sbx mounts the project at the same absolute path it has on the host.
 # (~/workspace exists too but is an empty folder — don't use it.)
@@ -206,3 +286,5 @@ cat <<EOF
      Expect: ${B}agent${R}, ${B}Linux${R}, the path above. Anything else = not sandboxed.
 
 EOF
+exit 0
+}

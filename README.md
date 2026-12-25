@@ -10,6 +10,7 @@ T3 Code has no built-in Docker Sandboxes support yet, but it can connect to a sa
 - starts it detached, so it doesn't auto-stop when T3's SSH connection drops
 - turns on SSH access to it
 - checks that the T3 server can start inside, and installs build tools if it can't
+- offers to set up a [shared queue](#shared-queue-for-heavy-commands), so parallel agents don't all build at once
 - prints exactly what to type into T3 Code
 
 ## Requirements
@@ -44,6 +45,9 @@ Optional environment variables:
 |----------|----------|---------------------------------------------------|
 | `AGENT`  | `claude` | Agent template the sandbox is based on            |
 | `KIT`    | (auto)   | Use a specific T3 kit instead of the known names  |
+| `HEAVY`  | (asks)   | `1` sets up the shared queue, `0` skips it        |
+
+Put them before `bash`, not before `curl`: `curl -fsSL ... | HEAVY=1 bash`.
 
 ## Then, in T3 Code
 
@@ -51,6 +55,15 @@ Optional environment variables:
 2. Host: `<name>.sbx`, User: `agent`
 3. Connect. The first connection can take a minute.
 4. Add a project, pick the sandbox environment, and type the folder path the script printed. It's the **same path as on your Mac** (e.g. `/Users/you/projects/my-app`). Don't pick `~/workspace`: it exists in the sandbox but is empty.
+
+## Shared queue for heavy commands
+
+Several agents building at the same time can run a small sandbox out of memory. If you answer yes when the script asks, it:
+
+- installs `heavy` in the sandbox: `heavy <command>` runs one command at a time, and the others wait their turn. After 60 seconds of waiting (change it with `HEAVY_WAIT`), it gives up with exit code 75.
+- adds a "Shared sandbox" section to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` in the sandbox, telling agents to use `heavy` for full builds, full test suites and installs. Anything already in those files is kept.
+
+Agents follow this because their instructions say so; nothing blocks a build run without `heavy`. Threads that are already open need a restart to pick it up. To add it to an existing sandbox, rerun the script.
 
 ## Cleanup
 
